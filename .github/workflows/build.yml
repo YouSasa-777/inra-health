@@ -49,6 +49,15 @@ jobs:
           set -e
           APP_PATH=$(find ios/App/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           echo "app: $APP_PATH"
+          # 关键：ad-hoc 签名把 entitlements 真正写进二进制。
+          # 不签的话 ipa 里没有任何 entitlement，Sideloadly 重签时也就没东西可带，
+          # HealthKit 会被系统以 Missing entitlement 静默拒绝。
+          find "$APP_PATH/Frameworks" -maxdepth 1 -name "*.framework" -print0 | while IFS= read -r -d '' fw; do
+            codesign --force --sign - "$fw"
+          done
+          codesign --force --sign - --entitlements "ios/App/App/App.entitlements" "$APP_PATH"
+          echo "--- 签名自检 ---"
+          codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || true
           mkdir -p out/Payload
           cp -R "$APP_PATH" out/Payload/
           cd out
