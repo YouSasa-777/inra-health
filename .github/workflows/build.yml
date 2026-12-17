@@ -1,0 +1,62 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装依赖
+        run: npm install
+
+      - name: 生成 iOS 工程
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: 注入 HealthKit 同步代码
+        env:
+          INRA_KEY: ${{ secrets.INRA_KEY }}
+        run: python3 tools/patch.py
+
+      - name: 打包
+        run: |
+          set -e
+          cd ios/App
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="App/App.entitlements" \
+            OTHER_LDFLAGS="$(inherited) -framework HealthKit" \
+            build
+
+      - name: 导出 ipa
+        run: |
+          set -e
+          APP_PATH=$(find ios/App/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "app: $APP_PATH"
+          mkdir -p out/Payload
+          cp -R "$APP_PATH" out/Payload/
+          cd out
+          zip -qry Inra.ipa Payload
+          ls -lh Inra.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inra-ipa
+          path: out/Inra.ipa
+          retention-days: 14
