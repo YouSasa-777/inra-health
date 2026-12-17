@@ -1,0 +1,13 @@
+{
+  "appId": "dev.inra.health",
+  "appName": "Inra",
+  "webDir": "www",
+  "server": {
+    "url": "https://health-why.pages.dev",
+    "cleartext": false,
+    "allowNavigation": ["health-why.pages.dev"]
+  },
+  "ios": {
+    "contentInset": "always"
+  }
+}
