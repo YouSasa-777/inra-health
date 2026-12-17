@@ -1,0 +1,16 @@
+{
+  "name": "inra-health-shell",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Inra 健康看板的 iOS 壳：打开即读 HealthKit 并推送到云端",
+  "scripts": {
+    "sync": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/ios": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
