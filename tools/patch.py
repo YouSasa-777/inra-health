@@ -104,6 +104,35 @@ def main():
         plistlib.dump(ent, f)
     print('[patch] App.entitlements 已生成')
 
+    # 6. 把 entitlements 挂到工程上（只生成文件不挂，签名时不会带上，HealthKit 会被系统静默拒绝）
+    patch_pbxproj()
+
+
+PBXPROJ = os.path.join(ROOT, 'ios', 'App', 'App.xcodeproj', 'project.pbxproj')
+
+
+def patch_pbxproj():
+    if not os.path.exists(PBXPROJ):
+        print('[patch] 警告：找不到 project.pbxproj，跳过 entitlements 挂载')
+        return
+    src = read(PBXPROJ)
+    if 'CODE_SIGN_ENTITLEMENTS' in src:
+        print('[patch] pbxproj 已挂 entitlements，跳过')
+        return
+    out = []
+    n = 0
+    for line in src.split('\n'):
+        out.append(line)
+        if 'INFOPLIST_FILE = App/Info.plist;' in line:
+            indent = line[:len(line) - len(line.lstrip())]
+            out.append(indent + 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;')
+            n += 1
+    write(PBXPROJ, '\n'.join(out))
+    if n == 0:
+        print('[patch] 警告：pbxproj 里没找到 App target 的配置行，entitlements 未挂载')
+    else:
+        print('[patch] pbxproj 已挂 entitlements，%d 处配置' % n)
+
 
 if __name__ == '__main__':
     main()
