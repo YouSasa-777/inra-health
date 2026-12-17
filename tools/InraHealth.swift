@@ -1,19 +1,57 @@
 // 由 tools/patch.py 自动拼进 AppDelegate.swift，不要单独加进 Xcode 工程
 import Foundation
 import HealthKit
+import UIKit
 
 final class InraHealth {
     static let shared = InraHealth()
 
     private let store = HKHealthStore()
     private let endpoint = URL(string: "https://health-why.pages.dev/api/ingest")!
+    private let diagEndpoint = URL(string: "https://health-why.pages.dev/api/diag")!
     private let ingestKey = "__INRA_KEY__"
     private let lock = NSLock()
     private var metrics: [String: Double] = [:]
 
     static func start() {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
+        guard HKHealthStore.isHealthDataAvailable() else {
+            alert("这台设备没有健康数据", "HealthKit 不可用。")
+            return
+        }
+        diag("launch bundle=\(Bundle.main.bundleIdentifier ?? "?")")
         InraHealth.shared.sync()
+    }
+
+    // MARK: - 自检上报
+
+    static func diag(_ text: String) {
+        NSLog("[Inra] %@", text)
+        var req = URLRequest(url: InraHealth.shared.diagEndpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let df = ISO8601DateFormatter()
+        req.httpBody = (df.string(from: Date()) + " " + text).data(using: .utf8)
+        URLSession.shared.dataTask(with: req).resume()
+    }
+
+    static func alert(_ title: String, _ message: String) {
+        DispatchQueue.main.async {
+            var win: UIWindow?
+            if #available(iOS 13.0, *) {
+                win = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap { $0.windows }
+                    .first(where: { $0.isKeyWindow })
+            }
+            if win == nil { win = UIApplication.shared.keyWindow }
+            guard let root = win?.rootViewController else { return }
+            var top = root
+            while let p = top.presentedViewController { top = p }
+            let ac = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            ac.addAction(UIAlertAction(title: "知道了", style: .default))
+            top.present(ac, animated: true)
+        }
     }
 
     private func qtype(_ id: HKQuantityTypeIdentifier) -> HKQuantityType? {
@@ -31,10 +69,26 @@ final class InraHealth {
     }
 
     func sync() {
-        store.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes) { [weak self] ok, _ in
-            guard let self = self, ok else { return }
+        // 先记下授权现状：0=未决定 1=已拒绝 2=已授权
+        var status = ""
+        for id in [HKQuantityTypeIdentifier.restingHeartRate, .heartRateVariabilitySDNN, .stepCount] {
+            if let t = qtype(id) { status += "\(id.rawValue)=\(store.authorizationStatus(for: t).rawValue) " }
+        }
+        InraHealth.diag("before requestAuth " + status)
+
+        store.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes) { [weak self] ok, err in
+            InraHealth.diag("requestAuth ok=\(ok) err=\(err?.localizedDescription ?? "nil")")
+            guard let self = self else { return }
+            guard ok else {
+                InraHealth.alert("健康权限没拿到", (err?.localizedDescription ?? "系统没给错误信息") + "\n\n这条信息已上传到看板后台。")
+                return
+            }
             self.collect { payload in
-                guard let payload = payload else { return }
+                guard let payload = payload else {
+                    InraHealth.diag("collect 空结果")
+                    InraHealth.alert("授权通过了，但没读到数据", "可能是权限列表里的具体项目没勾上，或者健康 App 里本来没有这些数据。")
+                    return
+                }
                 self.post(payload)
             }
         }
@@ -106,6 +160,7 @@ final class InraHealth {
             let snapshot = self.metrics
             self.lock.unlock()
             guard !snapshot.isEmpty else { done(nil); return }
+            InraHealth.diag("collect keys=" + snapshot.keys.sorted().joined(separator: ","))
             let df = DateFormatter()
             df.dateFormat = "yyyy-MM-dd"
             df.timeZone = TimeZone.current
